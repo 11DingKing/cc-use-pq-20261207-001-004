@@ -42,19 +42,19 @@ export function seal(master, domain, value) {
   return encoded + '.' + mac(master,domain,value);
 }
 
-export function unseal(master, domain, token) {
+export function unseal(master, domain, token, code = 'INVALID_PERMIT') {
   requireWhen(typeof token === 'string' && token.length <= 1200 &&
-    /^[A-Za-z0-9_-]+\.[a-f0-9]{64}$/.test(token), 403, 'INVALID_PERMIT');
+    /^[A-Za-z0-9_-]+\.[a-f0-9]{64}$/.test(token), 403, code);
   const [coded, signature] = token.split('.');
   let value;
   try {
     const buffer = Buffer.from(coded,'base64url');
-    requireWhen(buffer.toString('base64url') === coded, 403, 'INVALID_PERMIT');
+    requireWhen(buffer.toString('base64url') === coded, 403, code);
     value = JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(buffer));
-    requireWhen(Buffer.from(canonical(value)).equals(buffer),403,'INVALID_PERMIT');
+    requireWhen(Buffer.from(canonical(value)).equals(buffer),403,code);
   } catch {
-    requireWhen(false,403,'INVALID_PERMIT');
+    requireWhen(false,403,code);
   }
-  requireWhen(same(signature,mac(master,domain,value)),403,'INVALID_PERMIT');
+  requireWhen(same(signature,mac(master,domain,value)),403,code);
   return value;
 }

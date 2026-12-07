@@ -101,7 +101,7 @@ test('event trace reconciles successful, disabled and waiting attendees across r
   const order=await f.begin('alice',a);
   await f.settle(await f.claim(order));
   const stats=await f.req('audit','integrity');
-  assert.deepEqual(stats.state,{turns:3,permits:2,checkouts:1,outcomes:1});
+  assert.deepEqual(stats.state,{turns:3,permits:2,checkouts:1,outcomes:1,recovered:0});
   const history=await f.call('audit','history?after=0&limit=2');
   assert.equal(history.entries.length,2);
   assert.equal(history.next,history.entries[1].sequence);

@@ -65,6 +65,7 @@ export function completeOrder(db,worker,id,input,at) {
     requireWhen(same(previous.request_hash,fingerprint),409,'CHECKOUT_RESULT_CONFLICT');
     return {id,result,completedAt:previous.recorded_at,repeated:true};
   }
+  requireWhen(order.status !== 'voided',409,'CHECKOUT_RESULT_CONFLICT');
   requireWhen(order.status === 'assigned',409,'CHECKOUT_NOT_ASSIGNED');
   requireWhen(!db.one('SELECT 1 FROM outcomes WHERE processor_reference=?',referenceId),
     409,'PROCESSOR_REFERENCE_USED');

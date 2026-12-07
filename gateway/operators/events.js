@@ -15,7 +15,7 @@ export function eventView(event,at) {
   return {
     event:event.id,title:event.title,opensAt:event.opens_at,closesAt:event.closes_at,
     phase:phase(event,at),capacity:event.capacity,pace:event.pace,intervalMs:event.interval_ms,
-    permitMs:event.permit_ms,version:event.version
+    permitMs:event.permit_ms,version:event.version,recoveryUntil:event.recovery_until
   };
 }
 

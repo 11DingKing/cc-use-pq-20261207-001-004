@@ -6,6 +6,7 @@ import { attendeePermit,advanceLine,expireOffers } from '../admission/permits.js
 import { joinLine,leaveLine,suspendAttendee } from '../admission/line.js';
 import { orderStatus,startCheckout } from '../checkout/orders.js';
 import { claimOrder,completeOrder,pendingOrders,releaseOrder } from '../checkout/processor.js';
+import { openRecovery,submitEvidence } from '../checkout/recovery.js';
 import { admissionPreview,pollClosedTurn,sweepClosedLine } from '../admission/scheduler.js';
 import { flagReview } from '../operators/review.js';
 import { history,turnTrace } from '../operators/trace.js';
@@ -20,7 +21,7 @@ function endpoint(method,path,roles,handle,{body=false,query=[],rate=15}={}) {
   return {method,path:new RegExp('^'+path+'$'),roles,handle,body,query,rate};
 }
 
-export function router(db) {
+export function router(db,keys={processorKey:null}) {
   return [
     endpoint('POST','/v1/staff',['admin'],({actor,body,at})=>addStaff(db,actor,body,at),{body:true}),
     endpoint('POST','/v1/staff/'+staffPart+'/disable',['admin'],({actor,args:[id],at})=>disableStaff(db,actor,id,at)),
@@ -80,6 +81,10 @@ export function router(db) {
       {query:['after','limit']}),
     endpoint('POST',eventRoute+'/review/'+idPart,['operator'],({actor,args:[event,id],body,at})=>
       flagReview(db,actor,event,id,body,at),{body:true}),
+    endpoint('POST',eventRoute+'/recovery',['operator'],({actor,args:[id],body,at})=>
+      openRecovery(db,actor,id,body,at),{body:true}),
+    endpoint('POST',eventRoute+'/recovery/'+idPart,['operator'],({actor,args:[id,checkout],body,at})=>
+      submitEvidence(db,keys,actor,id,checkout,body,at),{body:true}),
     endpoint('GET',eventRoute+'/review',monitoring,({args:[id],url,at})=>
       settlementReview(db,id,at,queryValue(url,'limit',50,100)),{query:['limit']}),
     endpoint('GET','/v1/journal',['admin','auditor'],({url})=>

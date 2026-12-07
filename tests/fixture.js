@@ -12,12 +12,13 @@ export async function fixture(t,{pollLimit=6}={}) {
   let now=1_900_000_000_000;
   const base=now;
   const master=secret();
+  const processorKey=secret();
   const admin=secret();
   const credentials={admin};
   const errors=[];
   let service;
   async function launch() {
-    service=await start({location,master,admin,clock:()=>now,pollLimit,
+    service=await start({location,master,admin,processorKey,clock:()=>now,pollLimit,
       onUnexpected:error=>errors.push(error)});
   }
   await launch();
@@ -60,6 +61,10 @@ export async function fixture(t,{pollLimit=6}={}) {
     req(worker,'work/'+assignment.id+'/outcome','POST',{token:assignment.token,outcome,reference});
   const summary=(id='show')=>call('op','summary','GET',undefined,id);
   const preview=(id='show')=>call('op','preview','GET',undefined,id);
+  const openRecovery=(version,windowMs=60000,id='show')=>
+    call('op','recovery','POST',{expectedVersion:version,windowMs},id);
+  const recover=(checkout,evidence,id='show')=>
+    call('op','recovery/'+checkout,'POST',{evidence},id);
   const history=async()=>{
     let after=0;
     const entries=[];
@@ -70,9 +75,9 @@ export async function fixture(t,{pollLimit=6}={}) {
     }while(after!==null);
     return entries;
   };
-  return {root,location,master,admin,base,staff,credentials,req,link,event,call,enrol,joinLine,turn,
-    advance,admit,begin,claim,settle,summary,preview,history,
-    origin:()=>service.origin,advanceClock:time=>{now+=time;},tick:()=>service.advance(),
+  return {root,location,master,processorKey,admin,base,staff,credentials,req,link,event,call,enrol,joinLine,turn,
+    advance,admit,begin,claim,settle,summary,preview,openRecovery,recover,history,
+    origin:()=>service.origin,now:()=>now,advanceClock:time=>{now+=time;},tick:()=>service.advance(),
     stop:()=>service.close(),async restart(){await service.close();await launch();}};
 }
 export function fails(promise,status,code) {

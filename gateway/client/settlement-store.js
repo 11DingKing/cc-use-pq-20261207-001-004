@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
-import { choice,hex,key,present,requireWhen } from '../protocol/input.js';
+import { choice,hex,key,present,requireWhen,serial } from '../protocol/input.js';
+import { decodeKey,seal } from '../protocol/seals.js';
 
 const schema = `
   CREATE TABLE IF NOT EXISTS work (
@@ -96,7 +97,7 @@ export function settlementStore(path) {
   };
 }
 
-export function localProcessor(path) {
+export function localProcessor(path,processorKey=null) {
   const db = new DatabaseSync(path);
   try {
     db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=3000;
@@ -106,22 +107,56 @@ export function localProcessor(path) {
         event TEXT NOT NULL,
         outcome TEXT NOT NULL,
         reference TEXT NOT NULL UNIQUE
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS blocked (
+        checkout TEXT PRIMARY KEY,
+        request TEXT NOT NULL,
+        event TEXT NOT NULL,
+        reference TEXT NOT NULL UNIQUE,
+        blocked_at INTEGER NOT NULL
       ) STRICT;`);
   } catch (error) {
     db.close();
     throw error;
   }
+  const signing = processorKey===null ? null : decodeKey(processorKey);
   const resolve = db.prepare('SELECT * FROM results WHERE checkout=?');
   const create = db.prepare(`INSERT INTO results VALUES (?,?,?,?,?)
     ON CONFLICT(checkout) DO NOTHING`);
+  const tombstone = db.prepare('SELECT * FROM blocked WHERE checkout=?');
+  const block = db.prepare('INSERT INTO blocked VALUES (?,?,?,?,?) ON CONFLICT(checkout) DO NOTHING');
   return {
     settle(work) {
+      requireWhen(!tombstone.get(work.checkout),409,'PROCESSOR_SUBMISSION_BLOCKED');
       const outcome = work.request.startsWith('decline-')?'declined':'accepted';
       const reference = 'p-'+hex(work.checkout,'checkout').slice(0,40);
       create.run(work.checkout,work.request,work.event,outcome,reference);
       const row = resolve.get(work.checkout);
       requireWhen(row.event===work.event && row.request===work.request,409,'PROVIDER_REQUEST_CHANGED');
       return {outcome:row.outcome,reference:row.reference};
+    },
+    attest(work,at,ttlMs=60000) {
+      requireWhen(signing!==null,500,'PROCESSOR_KEY_REQUIRED');
+      const checkout = hex(work.checkout,'checkout');
+      const request = key(work.request,'request');
+      const event = key(work.event,'event');
+      serial(at,'at');
+      serial(ttlMs,'ttlMs',1000,300000);
+      let kind,reference;
+      const result = resolve.get(checkout);
+      if (result) {
+        requireWhen(result.event===event && result.request===request,409,'PROVIDER_REQUEST_CHANGED');
+        kind = result.outcome;
+        reference = result.reference;
+      } else {
+        block.run(checkout,request,event,'x-'+checkout.slice(0,40),at);
+        const held = tombstone.get(checkout);
+        requireWhen(held.event===event && held.request===request,409,'PROVIDER_REQUEST_CHANGED');
+        kind = 'not_received';
+        reference = held.reference;
+      }
+      return seal(signing,'evidence',{event,checkout,request,kind,reference,
+        issuedAt:at,expiresAt:at+ttlMs});
     },
     close() { db.close(); }
   };

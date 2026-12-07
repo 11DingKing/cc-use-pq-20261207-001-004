@@ -20,6 +20,7 @@ CREATE TABLE events (
   permit_ms INTEGER NOT NULL CHECK(permit_ms>0),
   version INTEGER NOT NULL DEFAULT 1,
   paused INTEGER NOT NULL DEFAULT 0 CHECK(paused IN (0,1)),
+  recovery_until INTEGER,
   CHECK(closes_at>opens_at)
 ) STRICT;
 CREATE TABLE attendees (
@@ -59,7 +60,7 @@ CREATE TABLE checkouts (
   event TEXT NOT NULL REFERENCES events(id),
   request TEXT NOT NULL,
   created_at INTEGER NOT NULL,
-  status TEXT NOT NULL CHECK(status IN ('pending','assigned','accepted','declined')),
+  status TEXT NOT NULL CHECK(status IN ('pending','assigned','accepted','declined','voided')),
   worker TEXT REFERENCES staff(name),
   claimed_at INTEGER,
   worker_deadline INTEGER,
@@ -73,6 +74,15 @@ CREATE TABLE outcomes (
   outcome TEXT NOT NULL CHECK(outcome IN ('accepted','declined')),
   processor_reference TEXT NOT NULL UNIQUE,
   request_hash TEXT NOT NULL,
+  recorded_at INTEGER NOT NULL
+) STRICT;
+CREATE TABLE recoveries (
+  checkout TEXT PRIMARY KEY REFERENCES checkouts(id),
+  kind TEXT NOT NULL CHECK(kind IN ('accepted','declined','not_received')),
+  processor_reference TEXT NOT NULL,
+  evidence TEXT NOT NULL,
+  evidence_expires INTEGER NOT NULL,
+  recorded_by TEXT NOT NULL REFERENCES staff(name),
   recorded_at INTEGER NOT NULL
 ) STRICT;
 CREATE TABLE reviews (
@@ -95,5 +105,36 @@ CREATE TABLE journal (
   previous TEXT NOT NULL,
   commitment TEXT NOT NULL UNIQUE
 ) STRICT;
-PRAGMA user_version=1;
+PRAGMA user_version=2;
+`;
+
+export const migrate1to2 = `
+CREATE TABLE checkouts_v2 (
+  id TEXT PRIMARY KEY,
+  allowance TEXT NOT NULL UNIQUE REFERENCES allowances(id),
+  event TEXT NOT NULL REFERENCES events(id),
+  request TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('pending','assigned','accepted','declined','voided')),
+  worker TEXT REFERENCES staff(name),
+  claimed_at INTEGER,
+  worker_deadline INTEGER,
+  work_token TEXT UNIQUE,
+  UNIQUE(event,request)
+) STRICT;
+INSERT INTO checkouts_v2 SELECT * FROM checkouts;
+DROP TABLE checkouts;
+ALTER TABLE checkouts_v2 RENAME TO checkouts;
+CREATE INDEX pending_jobs ON checkouts(event,created_at,id) WHERE status='pending';
+CREATE TABLE recoveries (
+  checkout TEXT PRIMARY KEY REFERENCES checkouts(id),
+  kind TEXT NOT NULL CHECK(kind IN ('accepted','declined','not_received')),
+  processor_reference TEXT NOT NULL,
+  evidence TEXT NOT NULL,
+  evidence_expires INTEGER NOT NULL,
+  recorded_by TEXT NOT NULL REFERENCES staff(name),
+  recorded_at INTEGER NOT NULL
+) STRICT;
+ALTER TABLE events ADD COLUMN recovery_until INTEGER;
+PRAGMA user_version=2;
 `;

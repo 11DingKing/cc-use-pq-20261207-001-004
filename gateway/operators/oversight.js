@@ -41,7 +41,7 @@ function verifyTurn(row) {
       row.allowance !== null && row.kind === row.status) && row.order === null,
       'permit_state',row.turn);
   } else if (row.status === 'processing' || row.status === 'done') {
-    const rightState = row.status === 'processing' ? ['pending','assigned'] : ['accepted','declined'];
+    const rightState = row.status === 'processing' ? ['pending','assigned'] : ['accepted','declined','voided'];
     consistent(row.kind === 'used' && rightState.includes(row.order_state),'checkout_state',row.turn);
   } else {
     consistent((row.allowance === null || row.kind === 'revoked') && row.order === null,
@@ -59,21 +59,27 @@ function verifyTurn(row) {
 
 function verifyOrder(db,row) {
   if (row.status === 'pending') {
-    consistent(row.worker === null && row.work_token === null && row.outcome === null,
-      'pending_assignment',row.id);
+    consistent(row.worker === null && row.work_token === null && row.outcome === null &&
+      row.recovery_kind === null,'pending_assignment',row.id);
+    return;
+  }
+  if (row.status === 'voided') {
+    consistent(row.recovery_kind === 'not_received' && row.outcome === null &&
+      row.recovery_expires !== null,'voided',row.id);
     return;
   }
   consistent(Boolean(row.worker && row.work_token) && row.claimed_at >= row.created_at &&
     row.worker_deadline > row.claimed_at,'assignment',row.id);
   if (row.status === 'assigned') {
-    consistent(row.outcome === null,'unconfirmed',row.id);
+    consistent(row.outcome === null && row.recovery_kind === null,'unconfirmed',row.id);
     return;
   }
   const expected = mac(db.master,'completion',{
     id:row.id,worker:row.worker,result:row.outcome,referenceId:row.processor_reference
   });
   consistent(row.outcome === row.status && row.verified_worker === row.worker &&
-    row.recorded_at >= row.claimed_at && same(expected,row.request_hash),'outcome',row.id);
+    row.recorded_at >= row.claimed_at && same(expected,row.request_hash) &&
+    (row.recovery_kind === null || row.recovery_kind === row.status),'outcome',row.id);
 }
 
 export function inspectState(db) {
@@ -98,16 +104,20 @@ export function inspectState(db) {
     if (rows.length < 200) break;
   }
   let afterOrder = '';
+  let recovered = 0;
   for (;;) {
     const rows = db.all(`SELECT c.*,o.outcome,o.processor_reference,o.request_hash,o.recorded_at,
-      o.worker AS verified_worker FROM checkouts c LEFT JOIN outcomes o ON o.checkout=c.id
+      o.worker AS verified_worker,r.kind AS recovery_kind,r.evidence_expires AS recovery_expires
+      FROM checkouts c LEFT JOIN outcomes o ON o.checkout=c.id
+      LEFT JOIN recoveries r ON r.checkout=c.id
       WHERE c.id>? ORDER BY c.id LIMIT 200`,afterOrder);
     for (const row of rows) {
       verifyOrder(db,row);
       afterOrder = row.id;
       checkouts++;
       if (row.outcome) outcomes++;
+      if (row.recovery_kind) recovered++;
     }
-    if (rows.length < 200) return {turns,permits,checkouts,outcomes};
+    if (rows.length < 200) return {turns,permits,checkouts,outcomes,recovered};
   }
 }

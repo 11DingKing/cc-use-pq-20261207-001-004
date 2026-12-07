@@ -6,7 +6,7 @@ Venue Entry 为演出开售前后的真实排队与下游结算容量提供安�
 
 运行时固定为 Node.js 22.23.4 和 npm 10.9.9，依赖内置 SQLite、HTTP 和密码工具。`npm test` 执行业务断言。`npm run build` 检查 JavaScript 语法。`npm run acceptance` 使用本地合成参与者、可信接入方和独立处理器验证真实请求、重复领取、暂停、确认丢失、重启和排位推进。
 
-为服务进程设置 `VENUE_MASTER_KEY` 与 `VENUE_ADMIN_TOKEN`。前者为随机 32 字节 base64url，后者为独立随机的至少 32 字符 base64url。两者须通过进程管理器安全传入，重启同一数据库要提供原值。`VENUE_DB` 默认为 venue.sqlite，`VENUE_PORT` 默认为 8080。`VENUE_TICK_MS` 默认每秒扫描一批开放场次，设置为 0 可由运营员显式推进。服务使用 `npm start` 启动并只绑定 127.0.0.1。跨机连接通过可信的 HTTPS 反向代理，关闭对凭据和正文的访问日志。进程内限频用于抑制单个凭据的重复刷新，部署时配合入口连接限制以保护整个服务。保持服务器时钟稳定，确保数据库和 WAL 文件仅由相应账号访问。
+为服务进程设置 `VENUE_MASTER_KEY` 与 `VENUE_ADMIN_TOKEN`。前者为随机 32 字节 base64url，后者为独立随机的至少 32 字符 base64url。两者须通过进程管理器安全传入，重启同一数据库要提供原值。`VENUE_PROCESSOR_KEY` 为可信处理器的证据签名密钥，同为随机 32 字节 base64url，由场馆与模拟处理器各持一份；未配置时证据恢复接口返回 503。`VENUE_DB` 默认为 venue.sqlite，`VENUE_PORT` 默认为 8080。`VENUE_TICK_MS` 默认每秒扫描一批开放场次，设置为 0 可由运营员显式推进。服务使用 `npm start` 启动并只绑定 127.0.0.1。跨机连接通过可信的 HTTPS 反向代理，关闭对凭据和正文的访问日志。进程内限频用于抑制单个凭据的重复刷新，部署时配合入口连接限制以保护整个服务。保持服务器时钟稳定，确保数据库和 WAL 文件仅由相应账号访问。
 
 接口时间为 Unix 毫秒。场次与请求标识由小写字母、数字和连字符组成，以字母开头，至多 48 字符。调用方发送 `Authorization: Bearer` 和相应角色凭据，JSON 操作需要 `Content-Type: application/json`。凭据只在登记响应中出现一次，经安全渠道交给有权使用者。
 
@@ -42,12 +42,20 @@ Venue Entry 为演出开售前后的真实排队与下游结算容量提供安�
 | 接入方 | POST /v1/work/{checkout}/outcome | token、outcome 为 accepted 或 declined、唯一 reference |
 | 运营 | GET /v1/events/{id}/review | 查认领超过 30 秒仍未结算的条目 |
 | 运营 | POST /v1/events/{id}/review/{checkout} | severity 为 waiting_worker 或 pending_processor、detail，仅记录复核情况 |
+| 运营 | POST /v1/events/{id}/recovery | expectedVersion、windowMs，在恢复窗口内受理处理器证据 |
+| 运营 | POST /v1/events/{id}/recovery/{checkout} | evidence，按可信处理器证据恢复一笔结算 |
 | 运营或审计 | GET /v1/events/{id}/trace/{turn} | 查队列、发放和结算的关联 |
 | 审计 | GET /v1/journal、/v1/events/{id}/history | after 和 limit 分页，查看历史决定，不返回凭据 |
 | 审计 | GET /v1/integrity | 校验带密钥的审计链以及各种状态、占用和结算承诺 |
 
 准入兑现、开始结算和占用转移在同一个事务中发生。未收到结论的结算继续占用容量，认领超时只提示人工复核。外部调用结果不确定时，应由原接入方按同一结算标识向有幂等能力的处理方重取结果。最终结果入库才释放余量。精确重复的回报返回原结果，不产生第二份结算。
 
-可使用 `node gateway/client/cli.js` 操作候场及结算演示。设置 `VENUE_GATEWAY` 和 `VENUE_ACTOR_TOKEN`。命令参数为动作、场次，再按动作需要填写数据。join 进入候场，turn 查询。checkout 另外接收请求标识及保存准入响应的 JSON 文件，checkout-status 另外接收结算标识。运营可使用 advance 和 summary。worker 使用 work 并提供两个不同的 SQLite 文件，分别保存接入方耐久的任务进度和本地模拟处理器的幂等结果。应在受保护目录中为同一接入方保留其 SQLite 文件。响应丢失后重运行该动作会优先补报保存的结果。模拟处理统一接受请求，标识以 decline- 开头的合成请求返回拒绝。
+## 结算恢复
+
+结算接入方失联时，未确认的结算保持原状并继续占用容量，网关不按沉默推断失败。运营可为场次打开恢复窗口（windowMs 一千至三百六十万毫秒，受 expectedVersion 栅栏保护，场次截止后不可再开）。窗口开放期间，运营可提交可信处理器签发的有时效证据。证据由 `VENUE_PROCESSOR_KEY` 签名，内容绑定场次、结算与请求标识，有效期最长 5 分钟；签名不符、范围不符、尚未生效或已过期的证据一律拒绝，窗口关闭后也不再受理。
+
+证据分三类。accepted、declined 表示处理器已确定结果，网关按原认领接入方登记同一笔结果（处理器引用保持全局唯一），与接入方自行回报完全等同。not_received 表示处理器证明从未受理，并已在处理器侧立碑阻止原提交继续发生；结算转为 voided，占用立即回收，运营经正常的 advance 入口让候场者继续办理。仍无证据的结算继续在途并保留容量。随后送达的旧确认只与原结算对账：与已登记结果一致视为重复，矛盾即拒绝；voided 的结算不可再认领、回报或释放。参与者查询结算可见 resolution.basis（awaiting_claim、awaiting_worker、worker_report、processor_evidence），旧凭据重试只归还原笔结算，不能发起第二笔。恢复窗口只限制何时受理证据；已回收的容量与已登记的结果永久有效，仍不确定的工作与已确定的历史经 review、trace、history 继续可查。
+
+可使用 `node gateway/client/cli.js` 操作候场及结算演示。设置 `VENUE_GATEWAY` 和 `VENUE_ACTOR_TOKEN`。命令参数为动作、场次，再按动作需要填写数据。join 进入候场，turn 查询。checkout 另外接收请求标识及保存准入响应的 JSON 文件，checkout-status 另外接收结算标识。运营可使用 advance 和 summary。worker 使用 work 并提供两个不同的 SQLite 文件，分别保存接入方耐久的任务进度和本地模拟处理器的幂等结果。应在受保护目录中为同一接入方保留其 SQLite 文件。响应丢失后重运行该动作会优先补报保存的结果。模拟处理统一接受请求，标识以 decline- 开头的合成请求返回拒绝。结算恢复时，运营用 recovery 动作加窗口毫秒数打开恢复窗口；attest 动作接收结算标识、请求标识和模拟处理器的 SQLite 文件，用 `VENUE_PROCESSOR_KEY` 签发有时效的证据（处理器已有结果的给出该结果，否则立碑并证明未受理）；recover 动作接收结算标识和保存证据的 JSON 文件提交恢复。
 
 审计链校验历史内容及顺序，建议在独立介质留存末端承诺，以检查整个尾部丢失。检查状态和审计正常后才开放服务。

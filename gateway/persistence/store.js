@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { schema } from './schema.js';
+import { migrate1to2,schema } from './schema.js';
 import { requireWhen } from '../protocol/input.js';
 import { mac, same } from '../protocol/seals.js';
 
@@ -7,9 +7,23 @@ export function openStore(location, master) {
   const sqlite = new DatabaseSync(location);
   try {
     sqlite.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
-    sqlite.exec('BEGIN IMMEDIATE');
     const { user_version: version } = sqlite.prepare('PRAGMA user_version').get();
-    requireWhen(version === 0 || version === 1, 500, 'UNKNOWN_SCHEMA_VERSION');
+    requireWhen(version >= 0 && version <= 2, 500, 'UNKNOWN_SCHEMA_VERSION');
+    if (version === 1) {
+      sqlite.exec('PRAGMA foreign_keys=OFF');
+      sqlite.exec('BEGIN IMMEDIATE');
+      try {
+        sqlite.exec(migrate1to2);
+        sqlite.exec('COMMIT');
+      } catch (error) {
+        sqlite.exec('ROLLBACK');
+        throw error;
+      }
+      requireWhen(sqlite.prepare('PRAGMA foreign_key_check').all().length === 0,
+        500,'MIGRATION_INTEGRITY');
+      sqlite.exec('PRAGMA foreign_keys=ON');
+    }
+    sqlite.exec('BEGIN IMMEDIATE');
     if (version === 0) {
       sqlite.exec(schema);
       sqlite.prepare('INSERT INTO meta VALUES (?,?)').run('master',mac(master,'master','database'));

@@ -11,11 +11,12 @@ import { verifyJournal } from './persistence/journal.js';
 import { scheduler } from './admission/scheduler.js';
 import { inspectState } from './operators/oversight.js';
 
-export async function start({ location,master,admin,port=0,clock=Date.now,pollLimit=6,tickMs=0,
+export async function start({ location,master,admin,processorKey=null,port=0,clock=Date.now,pollLimit=6,tickMs=0,
   onUnexpected=error=>console.error(error) }) {
   serial(port,'port',0,65535);
   serial(pollLimit,'pollLimit',1,15);
   if (tickMs!==0) serial(tickMs,'tickMs',100,60000);
+  const keys = { processorKey:processorKey===null?null:decodeKey(processorKey) };
   const db = openStore(location,decodeKey(master));
   try{
     db.atomic(()=>{
@@ -23,7 +24,7 @@ export async function start({ location,master,admin,port=0,clock=Date.now,pollLi
       inspectState(db);
       initializeAdmin(db,admin,clock());
     });
-    const server = httpServer({db,routes:router(db),clock,onUnexpected,pollLimit});
+    const server = httpServer({db,routes:router(db,keys),clock,onUnexpected,pollLimit});
     server.listen(port,'127.0.0.1');
     await once(server,'listening');
     const dispatch = scheduler(db);
@@ -55,7 +56,8 @@ async function main(){
     port:Number(process.env.VENUE_PORT ?? '8080'),
     tickMs:Number(process.env.VENUE_TICK_MS ?? '1000'),
     master:process.env.VENUE_MASTER_KEY,
-    admin:process.env.VENUE_ADMIN_TOKEN
+    admin:process.env.VENUE_ADMIN_TOKEN,
+    processorKey:process.env.VENUE_PROCESSOR_KEY ?? null
   });
   console.log(app.origin);
   const stop = ()=>app.close().catch(error=>{console.error(error.message);process.exitCode=1;});

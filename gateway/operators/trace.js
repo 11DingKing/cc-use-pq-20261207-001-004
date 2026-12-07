@@ -3,10 +3,14 @@ import { present,serial } from '../protocol/input.js';
 
 function orderView(db,row) {
   const result = db.one('SELECT outcome,recorded_at FROM outcomes WHERE checkout=?',row.id);
+  const recovery = db.one(`SELECT kind,processor_reference,recorded_at,evidence_expires
+    FROM recoveries WHERE checkout=?`,row.id);
   return {
     id:row.id,status:row.status,request:row.request,
     createdAt:row.created_at,assignedTo:row.worker,assignedAt:row.claimed_at,
-    completion:result?{outcome:result.outcome,recordedAt:result.recorded_at}:null
+    completion:result?{outcome:result.outcome,recordedAt:result.recorded_at}:null,
+    recovery:recovery?{kind:recovery.kind,reference:recovery.processor_reference,
+      recordedAt:recovery.recorded_at,evidenceExpires:recovery.evidence_expires}:null
   };
 }
 
